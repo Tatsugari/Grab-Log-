@@ -1,0 +1,283 @@
+@page
+@model InventoryModel
+@{
+    ViewData["Title"] = "Inventory";
+    var name = Model.UserName;
+    var initials = string.Concat(name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(p => char.ToUpper(p[0])));
+}
+
+<div class="topbar">
+  <div class="brand">
+    <img src="~/logo.png?v=4" class="logo-img sm" alt="" />
+    <div>
+      <div style="font-weight:700;font-size:13px;">GRAB & LOG</div>
+      <div style="font-size:9px;color:var(--muted);">TOOL ROOM 5.1</div>
+    </div>
+  </div>
+  <div style="margin-left:auto;display:flex;align-items:center;gap:8px;">
+    <button type="button" id="btn-install-app" onclick="installWebApp()" style="background:#ffcc00;border:none;color:#111;border-radius:7px;padding:8px 12px;font-size:11px;font-weight:600;cursor:pointer;">Download app</button>
+    <button type="button" id="btn-enable-desktop" onclick="enableDesktopNotifs()" style="background:none;border:1px solid #2a2a2a;color:#8a8a8a;border-radius:7px;padding:8px 10px;font-size:11px;cursor:pointer;">Enable PC alerts</button>
+    <a href="/Operators" class="user" style="text-decoration:none;color:inherit;margin-left:0;">
+      <div style="text-align:right;line-height:1.3;">
+        <div style="font-weight:600;">@name</div>
+        <div style="font-size:10px;color:var(--muted);">@(Model.IsAdmin ? "ADMIN" : "MEMBER") · #@Model.OpId</div>
+      </div>
+      <div class="avatar">@initials</div>
+    </a>
+  </div>
+</div>
+
+<div class="layout">
+  <div class="sidebar">
+    <div class="nav-label">NAVIGATION</div>
+    <a class="nav-btn active" href="/Inventory">📦 Inventory</a>
+    @if (Model.IsAdmin)
+    {
+      <a class="nav-btn" href="/Registry">📋 Control Registry</a>
+      <a class="nav-btn" href="/Logs">📜 Activity Logs</a>
+    }
+    <a class="nav-btn" href="/Alerts">🚨 Alerts Desk</a>
+    @if (Model.IsAdmin)
+    {
+      <a class="nav-btn" href="/Operators">👥 Member Registry</a>
+    }
+    <div class="sidebar-foot">@(Model.IsAdmin ? "ADMIN MODE" : "MEMBER MODE") · SYSTEM</div>
+  </div>
+
+  <div class="content">
+    @if (!string.IsNullOrEmpty(Model.Error))
+    {
+      <div style="background:rgba(239,68,68,0.2);border:1px solid #ef4444;border-radius:8px;padding:14px;margin-bottom:16px;color:#ef4444;">
+        <strong>Error:</strong> @Model.Error
+      </div>
+    }
+
+    <!-- Kiosk status header -->
+    <div id="kiosk-bar" style="background:#161616;border:1px solid #2a2a2a;border-radius:10px;padding:12px 14px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+      <div style="font-weight:700;font-size:13px;color:#ffcc00;">RFID Kiosk</div>
+      <span id="serial-badge" style="font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:#2a2a2a;color:#8a8a8a;">● Disconnected</span>
+      <span id="system-state-pill" style="font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:#1f2937;color:#e5e7eb;">LOCKED / IDLE</span>
+      <button type="button" class="btn-sm" onclick="Kiosk.connect()" style="border-color:#ffcc00;color:#ffcc00;">Connect Serial</button>
+      <button type="button" class="btn-sm" onclick="Kiosk.ping()" style="border-color:#8a8a8a;color:#c0c0c0;">Ping</button>
+      <button type="button" id="btn-kill-alarm" onclick="Kiosk.clearAlarm()"
+              style="background:#ef4444;color:#fff;border:none;border-radius:7px;padding:8px 14px;font-size:12px;font-weight:700;cursor:pointer;">
+        Clear Alarm &amp; Relock
+      </button>
+      @if (Model.IsAdmin)
+      {
+        <button type="button" class="btn-sm" onclick="Kiosk.toggleAdmin()" style="border-color:#6366f1;color:#a5b4fc;">Admin Diagnostics</button>
+      }
+      <span id="kiosk-selected-tool" style="font-size:11px;color:#8a8a8a;">Connect Serial, then Borrow/Return and scan RFID</span>
+      <span id="kiosk-status" style="font-size:11px;color:#8a8a8a;margin-left:auto;">Not connected</span>
+    </div>
+
+    <!-- Arming prompt banner (single-flight) -->
+    <div id="arm-banner" style="display:none;background:rgba(255,204,0,0.12);border:1px solid #ffcc00;border-radius:10px;padding:12px 14px;margin-bottom:12px;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <div>
+        <div style="font-weight:700;color:#ffcc00;font-size:13px;" id="arm-banner-title">Present RFID Tag on Kiosk</div>
+        <div style="font-size:12px;color:#c0c0c0;margin-top:2px;" id="arm-banner-sub">25s remaining</div>
+      </div>
+      <button type="button" onclick="Kiosk.cancelArm()" style="background:#111;color:#ffcc00;border:1px solid #ffcc00;border-radius:7px;padding:8px 14px;font-weight:700;cursor:pointer;">Cancel</button>
+    </div>
+
+    <!-- Main door 4s countdown banner -->
+    <div id="door-countdown-banner" style="display:none;background:rgba(239,68,68,0.18);border:2px solid #ef4444;border-radius:10px;padding:14px 16px;margin-bottom:12px;text-align:center;">
+      <div style="font-weight:800;font-size:15px;color:#fecaca;letter-spacing:0.5px;" id="door-countdown-text">MAIN DOOR OPENING IN 4s — STAND CLEAR</div>
+      <div style="font-size:28px;font-weight:800;color:#fff;margin-top:6px;" id="door-countdown-num">4</div>
+    </div>
+
+        <!-- Admin diagnostics drawer (admin only) -->
+    <div id="admin-drawer" style="display:none;background:#111;border:1px solid #333;border-radius:10px;padding:14px;margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <div style="font-weight:700;color:#a5b4fc;font-size:13px;">Admin &amp; Hardware Diagnostics</div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <span id="maint-badge" style="display:none;font-size:10px;font-weight:800;padding:3px 8px;border-radius:999px;background:rgba(245,158,11,0.2);color:#f59e0b;border:1px solid #f59e0b;">MAINTENANCE MODE</span>
+          <button type="button" class="btn-sm" onclick="Kiosk.toggleAdmin()">Close</button>
+        </div>
+      </div>
+
+      <div style="font-size:11px;color:#8a8a8a;margin:8px 0 6px;font-weight:700;letter-spacing:0.4px;">MAINTENANCE &amp; RESTOCKING (ZERO-ALARM)</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('MAINT_OPEN')">MAINT_OPEN</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('MAINT_CLOSE')">MAINT_CLOSE</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('OPENALL')">OPENALL</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('CLOSEALL')">CLOSEALL</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('OPEN1')">OPEN1</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('OPEN2')">OPEN2</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('OPEN3')">OPEN3</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('CLOSE1')">CLOSE1</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('CLOSE2')">CLOSE2</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('CLOSE3')">CLOSE3</button>
+      </div>
+
+      <div style="font-size:11px;color:#8a8a8a;margin:8px 0 6px;font-weight:700;letter-spacing:0.4px;">LOAD CELL &amp; WEIGHT</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('W')">W — Live weights</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('T')">T — Tare all</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('T2')">T2</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('T3')">T3</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('L')">L — Lock baselines</button>
+      </div>
+
+      <div style="font-size:11px;color:#8a8a8a;margin:8px 0 6px;font-weight:700;letter-spacing:0.4px;">DOOR / SOLENOID / HARDWARE TESTS</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('OPEN')">OPEN (5s)</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('HOLD')">HOLD</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('LOCK')">LOCK</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('TESTMAIN')">TESTMAIN</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('TEST1')">TEST1</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('TEST2')">TEST2</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('TEST3')">TEST3</button>
+      </div>
+
+      <div style="font-size:11px;color:#8a8a8a;margin:8px 0 6px;font-weight:700;letter-spacing:0.4px;">SYSTEM DIAGNOSTICS &amp; RECOVERY</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('PING')">PING</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('SYNC')">SYNC</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('S')">S — Status</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('CLEAR_ALARM')">CLEAR_ALARM</button>
+        <button type="button" class="btn-sm" onclick="Kiosk.adminCmd('PCA_RESET')">PCA_RESET</button>
+        <button type="button" class="btn-sm" style="border-color:#ef4444;color:#ef4444;" onclick="Kiosk.clearPrefs()">CLEAR_PREFS</button>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;">
+        <label style="font-size:11px;color:#8a8a8a;">cal1=</label>
+        <input id="cal1" type="text" placeholder="grams" style="width:80px;background:#0f0f0f;border:1px solid #2a2a2a;border-radius:6px;padding:6px 8px;color:#f0f0f0;font-size:12px;" />
+        <label style="font-size:11px;color:#8a8a8a;">cal2=</label>
+        <input id="cal2" type="text" placeholder="grams" style="width:80px;background:#0f0f0f;border:1px solid #2a2a2a;border-radius:6px;padding:6px 8px;color:#f0f0f0;font-size:12px;" />
+        <label style="font-size:11px;color:#8a8a8a;">cal3=</label>
+        <input id="cal3" type="text" placeholder="grams" style="width:80px;background:#0f0f0f;border:1px solid #2a2a2a;border-radius:6px;padding:6px 8px;color:#f0f0f0;font-size:12px;" />
+        <button type="button" class="btn-sm" onclick="Kiosk.saveCal()" style="border-color:#22c55e;color:#22c55e;">Save Calibration</button>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;">
+        <input id="manual-serial-cmd" type="text" placeholder="Manual command (e.g. MAINT_OPEN)" style="flex:1;min-width:180px;background:#0f0f0f;border:1px solid #2a2a2a;border-radius:6px;padding:8px 10px;color:#f0f0f0;font-size:12px;" />
+        <button type="button" class="btn-sm" onclick="Kiosk.sendManualCmd()" style="border-color:#ffcc00;color:#ffcc00;">Send</button>
+      </div>
+
+      <div style="font-size:11px;color:#8a8a8a;margin-bottom:6px;">Raw Serial Monitor</div>
+<div style="font-size:11px;color:#8a8a8a;margin-bottom:6px;">Raw Serial Monitor</div>
+      <pre id="serial-console" style="height:160px;overflow:auto;background:#0a0a0a;border:1px solid #222;border-radius:8px;padding:10px;font-size:11px;color:#a3e635;margin:0;font-family:ui-monospace,monospace;"></pre>
+    </div>
+
+    <div class="panel-top">
+      <div class="tabs">
+        <a class="tab @(Model.Filter=="all"?"active":"")" href="/Inventory?filter=all&q=@Model.Search">All (@Model.Total)</a>
+        <a class="tab @(Model.Filter=="available"?"active":"")" href="/Inventory?filter=available&q=@Model.Search">Available (@Model.Available)</a>
+        <a class="tab @(Model.Filter=="inuse"?"active":"")" href="/Inventory?filter=inuse&q=@Model.Search">In Use (@Model.InUse)</a>
+        <a class="tab @(Model.Filter=="overdue"?"active":"")" href="/Inventory?filter=overdue&q=@Model.Search">Overdue (@Model.Overdue)</a>
+      </div>
+      <div class="online"><div class="dot"></div> SYSTEM ONLINE</div>
+    </div>
+
+    @if (Model.Tools == null || Model.Tools.Count == 0)
+    {
+      <div style="background:#161616;border:1px solid #2a2a2a;border-radius:10px;padding:32px;text-align:center;color:#8a8a8a;">
+        No tools to show.
+        <div style="margin-top:8px;font-size:12px;">If this is unexpected, check Supabase tools table or try refresh.</div>
+      </div>
+    }
+    else
+    {
+      <div class="cards">
+        @foreach (var t in Model.Tools)
+        {
+          var st = (t.Status ?? "available").ToLowerInvariant();
+          <div class="card @(st != "disposed" ? "accent" : "")" data-tool-id="@t.Id">
+            <div class="card-top">
+              <div>
+                <div class="card-id">@t.Id</div>
+                <div class="card-name">@(GrabLog.Services.ToolService.IsConsumable(t.Id) ? (string.IsNullOrWhiteSpace(t.Name) || t.Name == "Pliers" ? "Consumables" : t.Name) : t.Name)</div>
+              </div>
+              <div class="card-icon">@(GrabLog.Services.ToolService.IsConsumable(t.Id) ? "📦" : (string.IsNullOrEmpty(t.Icon) ? "🔧" : t.Icon))</div>
+            </div>
+            @{
+              var badgeLabel = st switch
+              {
+                "needsrestock" => "EMPTY / NEEDS RESTOCK",
+                "restockrequested" => "PENDING ADMIN RESTOCK",
+                _ => st.ToUpperInvariant()
+              };
+              var badgeClass = st is "needsrestock" or "restockrequested" ? st : st;
+            }
+            <span class="badge @badgeClass">@badgeLabel</span>
+            <div class="card-meta">
+              STORAGE LOCATION<br /><span class="val">@(string.IsNullOrEmpty(t.Location) ? "—" : t.Location)</span>
+              @if (!string.IsNullOrEmpty(t.LoggedTo) && (st == "inuse" || st == "overdue"))
+              {
+                <br /><span style="color:var(--muted)">LOGGED: @t.LoggedTo</span>
+              }
+              @if (t.BorrowedAt.HasValue && (st == "inuse" || st == "overdue"))
+              {
+                var hrs = GrabLog.Services.ToolService.HoursUntilOverdue(t);
+                if (hrs <= 0)
+                {
+                  <br /><span style="color:var(--red);font-weight:600;">OVERDUE (past 9h shift)</span>
+                }
+                else
+                {
+                  <br /><span style="color:var(--muted)">Due in @hrs.ToString("0.0")h</span>
+                }
+              }
+            </div>
+            @{
+              var isConsumable = GrabLog.Services.ToolService.IsConsumable(t.Id);
+            }
+            @if (isConsumable)
+            {
+              <div style="font-size:11px;color:#a5b4fc;margin-bottom:8px;text-align:center;">Consumable · One-time use · Restock in Control Registry</div>
+              @if (st == "available")
+              {
+                <button type="button" class="btn-borrow" onclick="event.stopPropagation(); Kiosk.requestBorrow('@t.Id')">BORROW CONSUMABLES</button>
+              }
+              else if (st == "needsrestock" || st == "restockrequested")
+              {
+                <button type="button" class="btn-restock-sent" disabled style="width:100%;background:#333;color:#f59e0b;border:1px solid #f59e0b;border-radius:7px;padding:10px;font-weight:600;cursor:not-allowed;opacity:0.9;">
+                  EMPTY — RESTOCK IN CONTROL REGISTRY
+                </button>
+              }
+              else
+              {
+                <button type="button" class="btn-borrow" onclick="event.stopPropagation(); Kiosk.requestBorrow('@t.Id')">BORROW CONSUMABLES</button>
+              }
+            }
+            else if (st == "available")
+            {
+              <button type="button" class="btn-borrow" onclick="event.stopPropagation(); Kiosk.requestBorrow('@t.Id')">BORROW TOOL</button>
+            }
+            else if (st == "inuse" || st == "overdue")
+            {
+              var isAdminUser = Model.IsAdmin;
+              var myRfid = (Model.CurrentUserRfid ?? "").Trim();
+              var ownerRfid = (t.BorrowedCardUid ?? "").Trim();
+              var canReturn = isAdminUser
+                || string.IsNullOrEmpty(ownerRfid)
+                || (!string.IsNullOrEmpty(myRfid) && string.Equals(myRfid, ownerRfid, StringComparison.OrdinalIgnoreCase));
+              if (canReturn)
+              {
+                <button type="button" class="btn-return" style="background:#ef4444;color:#fff;"
+                        data-borrower-rfid="@(t.BorrowedCardUid ?? "")"
+                        onclick="event.stopPropagation(); Kiosk.requestReturn('@t.Id', '@(t.BorrowedCardUid ?? "")')">RETURN</button>
+              }
+              else
+              {
+                <div class="borrowed-note" style="width:100%;text-align:center;font-size:12px;color:#fbbf24;padding:10px 8px;border:1px solid #422;border-radius:7px;background:rgba(239,68,68,0.08);">
+                  Borrowed by @(t.LoggedTo ?? "another member")
+                </div>
+              }
+            }
+            else
+            {
+              <button class="btn-sm" disabled style="opacity:0.5;width:100%;">UNAVAILABLE</button>
+            }
+          </div>
+        }
+      </div>
+    }
+  </div>
+</div>
+
+@section Scripts {
+  <script>document.body.classList.add("page-inventory");</script>
+  <script src="~/js/kiosk.js"></script>
+}
